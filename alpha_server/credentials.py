@@ -18,8 +18,8 @@ from cryptography.fernet import Fernet, InvalidToken
 VAULT_FILE = os.path.expanduser("~/AlphaModels/credentials.vault")
 VAULT_KEY_FILE = os.path.expanduser("~/AlphaModels/.vault_key")
 
-SUPPORTED_BROKERS = {"alpaca", "upbit", "binance", "kis", "kb", "anthropic", "telegram"}
-# anthropic은 LLM 파서용, telegram은 매매 알림용(notify.py) — 거래소는 아니지만 같은 vault에 저장한다.
+SUPPORTED_BROKERS = {"alpaca", "upbit", "binance", "kis", "kb", "anthropic", "telegram", "dart"}
+# anthropic은 LLM 파서용, telegram은 매매 알림용(notify.py), dart는 공모주 공시 조회용(ipo/) — 거래소는 아니지만 같은 vault에 저장한다.
 
 
 def _load_master_key() -> bytes:
@@ -121,6 +121,11 @@ def list_brokers(username: str) -> list[dict]:
     return [public_view(username, b) for b in vault.get(username, {}).keys()]
 
 
+def users_with(broker: str) -> list[str]:
+    """해당 자격증명을 등록한 사용자 이름들."""
+    return sorted(u for u, slot in _load_vault().items() if isinstance(slot, dict) and broker.lower() in slot)
+
+
 def public_view(username: str, broker: str) -> dict:
     """raw 키 없이 안전하게 노출 가능한 메타데이터."""
     vault = _load_vault()
@@ -145,4 +150,5 @@ def required_fields(broker: str) -> list[str]:
         "kb": ["app_key", "app_secret"],   # 계좌는 KB 앱 키에 묶여 있다
         "anthropic": ["api_key"],
         "telegram": ["bot_token", "chat_id"],
+        "dart": ["api_key"],
     }[broker.lower()]

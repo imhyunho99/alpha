@@ -294,3 +294,27 @@ def stop_account_shadow() -> dict:
 def account_history(refresh: bool = False) -> dict:
     """계좌 개설 이후 변동. 처음엔 시세를 받느라 1~2분 걸릴 수 있다(서버가 6시간 캐시)."""
     return _handle_request("get", "/account/history", params={"refresh": str(refresh).lower()}, timeout=180)
+
+
+# ---------- 공모주 (조회·기록 전용 — 청약과 매도는 증권사 앱에서) ----------
+
+def ipo_list() -> dict:
+    """저장된 공모 일정·판정. 서버가 가진 목록을 바로 돌려준다."""
+    return _handle_request("get", "/ipo", timeout=20)
+
+
+def ipo_refresh() -> dict:
+    """OpenDART 에서 다시 모은다. 처음엔 신고서 수십 건을 받느라 1~3분 걸릴 수 있다."""
+    return _handle_request("post", "/ipo/refresh", timeout=600)
+
+
+def ipo_records() -> dict:
+    return _handle_request("get", "/ipo/records")
+
+
+def ipo_save_record(record: dict) -> dict:
+    return _handle_request("post", "/ipo/records", json=record)
+
+
+def ipo_delete_record(record_id: str) -> dict:
+    return _handle_request("delete", f"/ipo/records/{record_id}")

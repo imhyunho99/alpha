@@ -81,6 +81,10 @@ from .myaccount_api import router as myaccount_router  # noqa: E402
 app.include_router(newsdesk_router)
 app.include_router(myaccount_router)
 
+from .ipo.api import router as ipo_router  # noqa: E402
+
+app.include_router(ipo_router)
+
 
 # --- 인증 엔드포인트 ---
 @app.get("/auth/bootstrap", summary="첫 사용자 생성이 필요한지 확인 (인증 불필요)")
@@ -421,6 +425,19 @@ def auto_update_task():
         time.sleep(21600)  # 6시간
 
 
+def ipo_watch_task():
+    """공모주: 한 시간마다 확인. OpenDART 키를 등록한 사용자가 없으면 아무것도 하지 않는다."""
+    from .ipo import service as ipo_service
+
+    time.sleep(60)   # 기동 직후에는 다른 루프가 먼저 자리잡게
+    while auto_update_running:
+        ipo_service.background_tick()
+        for _ in range(720):          # 1시간. 종료 신호를 5초 안에 알아채게 잘게 잔다
+            if not auto_update_running:
+                return
+            time.sleep(5)
+
+
 @app.on_event("startup")
 async def startup_event():
     global auto_update_thread, auto_update_running
@@ -440,6 +457,7 @@ async def startup_event():
     auto_update_running = True
     auto_update_thread = threading.Thread(target=auto_update_task, daemon=True)
     auto_update_thread.start()
+    threading.Thread(target=ipo_watch_task, daemon=True).start()
 
     # 재시작 후 자동 운용을 되살린다. 이게 없으면 재부팅이나 크래시 한 번에
     # 매매가 조용히 멈추고, 설정은 여전히 active 라 사용자는 알아채지 못한다.
