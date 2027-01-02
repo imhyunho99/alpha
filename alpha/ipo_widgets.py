@@ -36,7 +36,7 @@ KEY_GUIDE = (
 VERDICT_COLORS = {"청약": "#1b8a3a", "건너뛰기": "#8a8a8a", "보류": "#b7791f", "판정 없음": "#8a8a8a"}
 SCHEDULE_HEADERS = ["판정", "종목", "상태", "청약일", "환불일", "공모가", "주관사", "최소 증거금",
                     "기관 경쟁률", "확약", "유통가능", "이유"]
-RECORD_HEADERS = ["종목", "공모가", "배정", "매도가", "수수료·세금", "순손익", "매도일", "메모"]
+RECORD_HEADERS = ["종목", "공모가", "필요 증거금", "배정", "매도가", "수수료·세금", "순손익", "수익률", "매매 흐름"]
 
 
 def _error_text(result) -> str:
@@ -128,8 +128,40 @@ def summary_text(summary: dict) -> str:
     bits = [f"누적 순손익 {summary.get('net_total', 0):+,.0f}원",
             f"끝난 청약 {summary.get('settled', 0)}건 중 이익 {summary.get('wins', 0)}건",
             f"수수료·세금 {summary.get('fees_total', 0):,.0f}원"]
+    if isinstance(summary.get("return_pct"), (int, float)):
+        bits.insert(1, f"수익률 {summary['return_pct']:+.1f}% (주식값 {summary.get('invested_total', 0):,.0f}원 대비)")
     if summary.get("pending"):
         bits.append(f"보유 중 {summary['pending']}건")
+    return " · ".join(bits)
+
+
+def money_text(price, applied, rate, shares, sell, fees) -> str:
+    """입력 중인 값으로 필요한 돈과 결과를 바로 보여준다. 값이 모자라면 아는 데까지만."""
+    if not price:
+        return "공모가와 청약 주수를 적으면 필요한 증거금이 여기 나옵니다."
+    bits = []
+    deposit = None
+    if applied:
+        deposit = price * applied * (rate or 50) / 100
+        bits.append(f"필요 증거금 {deposit:,.0f}원 ({applied:,.0f}주 × {price:,.0f}원 × {rate or 50:g}%)")
+    else:
+        bits.append("청약 주수를 적으면 필요한 증거금이 나옵니다")
+    if shares is None:
+        return " · ".join(bits)
+    invested = price * shares
+    if shares <= 0:
+        bits.append("배정 없음" + (" — 증거금 전액 환불" if deposit else ""))
+        bits.append(f"수수료 {fees:,.0f}원 손실" if fees else "손익 없음")
+        return " · ".join(bits)
+    got = f"배정 {shares:,.0f}주 = {invested:,.0f}원"
+    if deposit is not None and deposit > invested:
+        got += f", 환불 {deposit - invested:,.0f}원"
+    bits.append(got)
+    if sell:
+        net = (sell - price) * shares - (fees or 0)
+        bits.append(f"순손익 {net:+,.0f}원 (수익률 {net / invested * 100:+.1f}%)")
+    else:
+        bits.append("매도가를 적으면 순손익·수익률이 나옵니다")
     return " · ".join(bits)
 
 
@@ -150,6 +182,8 @@ class IpoTab(QWidget):
         self._records: list[dict] = []
         self._editing_id = None
         self._editing_corp = None
+        self._editing_rate = 50.0
+        self._editing_subscribed = None
         self._build()
 
     # --- 화면 ---
@@ -223,12 +257,19 @@ class IpoTab(QWidget):
         form = QHBoxLayout()
         self.f_name = self._field(form, "종목", "", 150)
         self.f_price = self._field(form, "공모가 (원)", "", 90)
+        self.f_applied = self._field(form, "청약 주수", "신청한 주수", 80)
         self.f_shares = self._field(form, "배정 주수", "못 받았으면 0", 90)
         self.f_sell = self._field(form, "매도가 (원)", "보유 중이면 비움", 120)
         self.f_fees = self._field(form, "수수료·세금 합계 (원)", "청약 수수료 포함", 120)
         self.f_sold = self._field(form, "매도일", "2027-01-15", 100)
         self.f_memo = self._field(form, "메모", "", 120)
         b.addLayout(form)
+        self.money = QLabel(money_text(None, None, 50, None, None, 0))
+        self.money.setWordWrap(True)
+        self.money.setStyleSheet("font-weight: bold;")
+        b.addWidget(self.money)
+        for edit in (self.f_price, self.f_applied, self.f_shares, self.f_sell, self.f_fees):
+            edit.textChanged.connect(lambda _t: self._update_money())
         buttons = QHBoxLayout()
         self.save_btn = QPushButton("기록 저장")
         self.save_btn.clicked.connect(self._save_record)
@@ -362,6 +403,15 @@ class IpoTab(QWidget):
 
     # --- 기록 ---
 
+    def _update_money(self):
+        def num(edit):
+            try:
+                return _number(edit.text())
+            except ValueError:
+                return None
+        self.money.setText(money_text(num(self.f_price), num(self.f_applied), self._editing_rate,
+                                      num(self.f_shares), num(self.f_sell), num(self.f_fees) or 0))
+
     def _prefill_from_schedule(self):
         ipo = self._selected_ipo()
         if not ipo:
@@ -370,15 +420,25 @@ class IpoTab(QWidget):
         self._clear_form()
         self._editing_corp = ipo.get("corp_code")
         self.f_name.setText(str(ipo.get("name") or ""))
-        if ipo.get("price"):
-            self.f_price.setText(f"{ipo['price']:,.0f}")
+        self._editing_rate = float(ipo.get("deposit_rate_pct") or 50)
+        self._editing_subscribed = ipo.get("sub_start")
+        # 공모가 확정 전이면 희망 밴드 상단으로 — 증거금은 그 이상 필요하지 않다
+        price = ipo.get("price") or ipo.get("band_high")
+        if price:
+            self.f_price.setText(f"{price:,.0f}")
+        if ipo.get("min_units"):
+            self.f_applied.setText(str(ipo["min_units"]))
+        if not ipo.get("price") and price:
+            self.record_status.setText("공모가 확정 전이라 희망 밴드 상단을 넣었습니다. 확정되면 고쳐 주세요.")
         self.f_shares.setFocus()
 
     def _clear_form(self):
         self._editing_id = None
         self._editing_corp = None
+        self._editing_rate = 50.0
+        self._editing_subscribed = None
         self.records.clearSelection()
-        for edit in (self.f_name, self.f_price, self.f_shares, self.f_sell, self.f_fees, self.f_sold, self.f_memo):
+        for edit in (self.f_name, self.f_price, self.f_applied, self.f_shares, self.f_sell, self.f_fees, self.f_sold, self.f_memo):
             edit.clear()
 
     def _load_selected_record(self):
@@ -388,6 +448,9 @@ class IpoTab(QWidget):
         rec = self._records[row]
         self._editing_id = rec.get("id")
         self._editing_corp = rec.get("corp_code")
+        self._editing_rate = float(rec.get("deposit_rate_pct") or 50)
+        self._editing_subscribed = rec.get("subscribed_on")
+        self.f_applied.setText(str(rec["applied_shares"]) if rec.get("applied_shares") else "")
         self.f_name.setText(str(rec.get("name") or ""))
         self.f_price.setText(f"{rec.get('offer_price') or 0:,.0f}")
         self.f_shares.setText(str(rec.get("shares") or 0))
@@ -404,14 +467,19 @@ class IpoTab(QWidget):
         try:
             price = _number(self.f_price.text())
             shares = _number(self.f_shares.text())
+            applied = _number(self.f_applied.text())
             sell = _number(self.f_sell.text())
             fees = _number(self.f_fees.text()) or 0.0
         except ValueError:
-            raise ValueError("공모가·배정 주수·매도가·수수료는 숫자로 적어 주세요.") from None
+            raise ValueError("공모가·청약 주수·배정 주수·매도가·수수료는 숫자로 적어 주세요.") from None
         if not price or price <= 0:
             raise ValueError("공모가를 적어 주세요.")
         if shares is None or shares < 0 or shares != int(shares):
             raise ValueError("배정 주수를 적어 주세요 (못 받았으면 0).")
+        if applied is not None and (applied < 1 or applied != int(applied)):
+            raise ValueError("청약 주수는 1 이상의 정수로 적어 주세요 (모르면 비워 두세요).")
+        if applied is not None and shares > applied:
+            raise ValueError("배정 주수가 청약 주수보다 많습니다.")
         sold = self.f_sold.text().strip()
         if sold:
             try:
@@ -423,6 +491,8 @@ class IpoTab(QWidget):
         return {
             "id": self._editing_id, "name": name, "corp_code": self._editing_corp,
             "offer_price": price, "shares": int(shares), "sell_price": sell, "fees": fees,
+            "applied_shares": int(applied) if applied else None, "deposit_rate_pct": self._editing_rate,
+            "subscribed_on": self._editing_subscribed,
             "sold_on": sold or None, "memo": self.f_memo.text().strip(),
         }
 
@@ -461,15 +531,20 @@ class IpoTab(QWidget):
         self.records.setRowCount(len(self._records))
         for r, rec in enumerate(self._records):
             net = rec.get("net")
+            pct = rec.get("return_pct")
+            story = str(rec.get("story") or "") + (f"  ({rec['memo']})" if rec.get("memo") else "")
             cells = [
-                str(rec.get("name") or ""), won(rec.get("offer_price")), f"{rec.get('shares') or 0}주",
+                str(rec.get("name") or ""), won(rec.get("offer_price")),
+                won(rec.get("deposit")) if rec.get("deposit") else "-", f"{rec.get('shares') or 0}주",
                 won(rec.get("sell_price")) if rec.get("sell_price") else ("-" if not rec.get("shares") else "보유 중"),
                 won(rec.get("fees") or 0), f"{net:+,.0f}원" if isinstance(net, (int, float)) else "미정",
-                str(rec.get("sold_on") or "-"), str(rec.get("memo") or ""),
+                f"{pct:+.1f}%" if isinstance(pct, (int, float)) else "-", story,
             ]
             for c, text in enumerate(cells):
                 item = QTableWidgetItem(text)
-                if c == 5 and isinstance(net, (int, float)) and net != 0:
+                if c in (6, 7) and isinstance(net, (int, float)) and net != 0:
                     item.setForeground(QBrush(QColor("#c0392b" if net > 0 else "#2c5fb3")))   # 한국식: 이익 빨강
+                if c == len(cells) - 1:
+                    item.setToolTip(text)
                 self.records.setItem(r, c, item)
         self.records.blockSignals(False)

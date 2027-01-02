@@ -312,18 +312,66 @@ def record_net(record: dict) -> Optional[float]:
     return (float(sell) - float(record.get("offer_price") or 0)) * shares - fees
 
 
+def _md(iso) -> str:
+    try:
+        d = date.fromisoformat(str(iso))
+    except ValueError:
+        return ""
+    return f"{d.month}/{d.day} "
+
+
+def record_detail(record: dict) -> dict:
+    """기록 한 건의 돈 흐름: 필요했던 증거금 → 배정·환불 → 매도 → 순손익·수익률.
+
+    수익률은 실제로 주식값으로 들어간 돈(배정 주수 × 공모가) 대비다. 증거금은 이틀 묶였다 돌아오는 돈이라 분모로 쓰지 않는다.
+    """
+    price = float(record.get("offer_price") or 0)
+    shares = int(record.get("shares") or 0)
+    applied = record.get("applied_shares")
+    rate = float(record.get("deposit_rate_pct") or 50)
+    fees = float(record.get("fees") or 0)
+    sell = record.get("sell_price")
+    net = record_net(record)
+    invested = price * shares
+    deposit = round(price * applied * rate / 100) if applied else None
+    refund = round(deposit - invested) if deposit is not None else None
+    return_pct = round(net / invested * 100, 1) if net is not None and invested > 0 else None
+
+    steps = []
+    if applied:
+        steps.append(f"{_md(record.get('subscribed_on'))}{applied:,}주 청약 (증거금 {deposit:,.0f}원)")
+    if shares <= 0:
+        steps.append("배정 없음 · 전액 환불" if applied else "배정 없음")
+        steps.append(f"수수료 {fees:,.0f}원 손실" if fees else "손익 없음")
+    else:
+        got = f"{shares:,}주 배정 ({invested:,.0f}원)"
+        if refund is not None and refund > 0:
+            got += f" · {refund:,.0f}원 환불"
+        elif refund is not None and refund < 0:
+            got += f" · {-refund:,.0f}원 추가 납입"
+        steps.append(got)
+        if sell is None:
+            steps.append("보유 중")
+        else:
+            steps.append(f"{_md(record.get('sold_on'))}{float(sell):,.0f}원에 매도")
+            steps.append(f"{net:+,.0f}원 ({return_pct:+.1f}%)")
+    return {"net": net, "deposit": deposit, "invested": round(invested), "refund": refund,
+            "return_pct": return_pct, "story": " → ".join(steps)}
+
+
 def records_view(username: str) -> dict:
     rows = sorted(store.load_records(username),
                   key=lambda r: (str(r.get("sold_on") or r.get("subscribed_on") or ""), str(r.get("id"))), reverse=True)
     settled = wins = 0
-    total = fees = 0.0
+    total = fees = invested = 0.0
     for row in rows:
-        net = record_net(row)
-        row["net"] = net
+        row.update(record_detail(row))
+        net = row["net"]
         fees += float(row.get("fees") or 0)
         if net is not None:
             settled += 1
             total += net
+            invested += row["invested"]
             wins += 1 if net > 0 else 0
     return {
         "records": rows,
@@ -334,6 +382,8 @@ def records_view(username: str) -> dict:
             "wins": wins,
             "net_total": round(total),
             "fees_total": round(fees),
+            "invested_total": round(invested),      # 끝난 청약에서 주식값으로 들어간 돈
+            "return_pct": round(total / invested * 100, 1) if invested > 0 else None,
         },
     }
 

@@ -426,7 +426,8 @@ def test_records_view_totals_only_settled_rows():
     store.upsert_record("kim", {"name": "라", "offer_price": 9000, "shares": 1, "fees": 2000})
     view = service.records_view("kim")
     assert view["summary"] == {"count": 4, "settled": 3, "pending": 1, "wins": 1,
-                               "net_total": 29000 - 6000 - 2000, "fees_total": 8500}
+                               "net_total": 29000 - 6000 - 2000, "fees_total": 8500,
+                               "invested_total": 34500 + 16000, "return_pct": 41.6}
     assert view["records"][0]["name"] == "나"          # 최근 매도가 위
 
 
@@ -546,7 +547,8 @@ def test_api_records_roundtrip_and_validation(api):
     assert r.status_code == 200 and r.json()["summary"]["net_total"] == 29000
     rec = r.json()["records"][0]
     r = api.post("/ipo/records", json={**rec, "sell_price": 20000})        # 같은 id → 수정
-    assert r.json()["summary"] == {"count": 1, "settled": 1, "pending": 0, "wins": 1, "net_total": 23000, "fees_total": 2500}
+    assert r.json()["summary"] == {"count": 1, "settled": 1, "pending": 0, "wins": 1, "net_total": 23000, "fees_total": 2500,
+                                   "invested_total": 34500, "return_pct": 66.7}
     for bad in ({"name": "", "offer_price": 1, "shares": 1}, {"name": "가", "offer_price": 0, "shares": 1},
                 {"name": "가", "offer_price": 1, "shares": -1}, {"name": "가", "offer_price": 1, "shares": 1, "sold_on": "내일"}):
         assert api.post("/ipo/records", json=bad).status_code == 422, bad
@@ -664,8 +666,8 @@ def test_records_table_and_editing_a_row(tab):
                {"id": "b2", "name": "제논", "offer_price": 8000, "shares": 1, "sell_price": None, "fees": 2000, "net": None}]
     tab._on_records({"records": records, "summary": {"count": 2, "settled": 1, "pending": 1, "wins": 1,
                                                     "net_total": 29000, "fees_total": 4500}})
-    assert tab.records.rowCount() == 2 and tab.records.item(0, 5).text() == "+29,000원"
-    assert tab.records.item(1, 3).text() == "보유 중" and tab.records.item(1, 5).text() == "미정"
+    assert tab.records.rowCount() == 2 and tab.records.item(0, 6).text() == "+29,000원"
+    assert tab.records.item(1, 4).text() == "보유 중" and tab.records.item(1, 6).text() == "미정"
     assert "+29,000원" in tab.summary.text()
     tab.records.selectRow(1)
     assert tab._editing_id == "b2" and tab.f_name.text() == "제논" and tab.f_sell.text() == ""
@@ -718,3 +720,62 @@ def test_dart_client_raises_missing_for_status_014():
 
     with pytest.raises(DartMissing):
         DartClient("k", get=lambda *a, **k: R()).document("20261215000440")
+
+
+# ---------- 필요 금액 · 수익률 · 매매 흐름 ----------
+
+def test_record_detail_shows_deposit_refund_return_and_story():
+    rec = {"name": "가", "offer_price": 13000, "applied_shares": 20, "deposit_rate_pct": 50, "shares": 2,
+           "sell_price": 27000, "fees": 2000, "subscribed_on": "2027-01-13", "sold_on": "2027-01-20"}
+    d = service.record_detail(rec)
+    assert d["deposit"] == 130000 and d["invested"] == 26000 and d["refund"] == 104000
+    assert d["net"] == 26000 and d["return_pct"] == 100.0
+    assert d["story"] == ("1/13 20주 청약 (증거금 130,000원) → 2주 배정 (26,000원) · 104,000원 환불"
+                          " → 1/20 27,000원에 매도 → +26,000원 (+100.0%)")
+
+
+def test_record_detail_unallocated_holding_and_old_records():
+    none = service.record_detail({"offer_price": 9000, "applied_shares": 10, "shares": 0, "fees": 2000})
+    assert none["deposit"] == 45000 and none["return_pct"] is None
+    assert none["story"] == "10주 청약 (증거금 45,000원) → 배정 없음 · 전액 환불 → 수수료 2,000원 손실"
+    holding = service.record_detail({"offer_price": 9000, "applied_shares": 10, "shares": 1, "fees": 0})
+    assert holding["net"] is None and holding["story"].endswith("보유 중")
+    old = service.record_detail({"offer_price": 11500, "shares": 3, "sell_price": 22000, "fees": 2500})   # 청약 주수 없는 옛 기록
+    assert old["deposit"] is None and old["refund"] is None and old["return_pct"] == 84.1
+
+
+def test_api_record_accepts_applied_shares_and_returns_breakdown(api):
+    r = api.post("/ipo/records", json={"name": "가", "offer_price": 13000, "applied_shares": 20, "shares": 2,
+                                       "sell_price": 27000, "fees": 2000})
+    assert r.status_code == 200
+    row = r.json()["records"][0]
+    assert row["deposit"] == 130000 and row["return_pct"] == 100.0 and "환불" in row["story"]
+    assert api.post("/ipo/records", json={"name": "가", "offer_price": 13000, "applied_shares": 0, "shares": 0}).status_code == 422
+
+
+def test_money_text_updates_as_the_form_fills():
+    from alpha import ipo_widgets as w
+    assert "필요한 증거금" in w.money_text(None, None, 50, None, None, 0)
+    t = w.money_text(13000, 20, 50, None, None, 0)
+    assert "필요 증거금 130,000원 (20주 × 13,000원 × 50%)" in t
+    t = w.money_text(13000, 20, 50, 2, 27000, 2000)
+    assert "환불 104,000원" in t and "순손익 +26,000원 (수익률 +100.0%)" in t
+    assert "전액 환불" in w.money_text(13000, 20, 50, 0, None, 2000)
+
+
+def test_prefill_uses_band_top_and_min_units_and_form_sends_applied(tab):
+    tab._on_list({"has_key": True, "stale": False, "rules": {}, "ipos": [
+        {"corp_code": "1", "name": "제이앤티지", "status": "청약 예정", "sub_start": "2027-01-13", "sub_end": "2027-01-14",
+         "band_low": 21000, "band_high": 26000, "price": None, "min_units": 10, "deposit_rate_pct": 50.0,
+         "underwriters": [], "verdict": {"verdict": "보류", "reasons": []}}]}, auto_refresh=False)
+    tab.table.selectRow(0)
+    tab._prefill_from_schedule()
+    assert tab.f_price.text() == "26,000" and tab.f_applied.text() == "10"
+    assert "필요 증거금 130,000원" in tab.money.text()
+    tab.f_shares.setText("1")
+    rec = tab.form_record()
+    assert rec["applied_shares"] == 10 and rec["subscribed_on"] == "2027-01-13" and rec["deposit_rate_pct"] == 50.0
+    tab.f_shares.setText("11")
+    import pytest
+    with pytest.raises(ValueError, match="청약 주수보다"):
+        tab.form_record()

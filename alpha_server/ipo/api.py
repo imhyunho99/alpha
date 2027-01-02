@@ -57,6 +57,8 @@ class RecordPayload(BaseModel):
     name: str = Field(..., min_length=1, max_length=60)
     corp_code: Optional[str] = Field(None, max_length=16)
     offer_price: float = Field(..., gt=0, le=10_000_000)          # 공모가
+    applied_shares: Optional[int] = Field(None, ge=1, le=10_000_000)  # 청약 주수 — 넣으면 필요 증거금을 계산
+    deposit_rate_pct: float = Field(50, gt=0, le=100)             # 증거금률(%). 일반 청약은 보통 50
     shares: int = Field(..., ge=0, le=1_000_000)                  # 배정 주수 (0 = 미배정)
     sell_price: Optional[float] = Field(None, gt=0, le=100_000_000)   # 비우면 아직 보유 중
     fees: float = Field(0, ge=0, le=100_000_000)                  # 청약 수수료 + 매도 수수료·세금
