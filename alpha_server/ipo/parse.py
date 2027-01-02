@@ -137,6 +137,10 @@ def _lockup_pct(tbls) -> Optional[float]:
 _FLOAT_TEXT = re.compile(r"([\d.]+)\s*%\s*에\s*해당하는[^.%]{0,40}?상장\s*직후\s*유통\s*가능")
 
 
+# "상장일 유통가능 물량은 4,218,360주(상장일 기준 35.01%)" 꼴
+_FLOAT_TEXT2 = re.compile(r"상장\s*(?:일|직후)\s*유통\s*가능\s*(?:물량|주식수?)[은는이]?\s*[\d,]+\s*주\s*\([^)%]{0,20}?([\d.]+)\s*%")
+
+
 def _float_pct(tbls, text: str) -> Optional[float]:
     """상장일에 바로 팔 수 있는 주식 비율(%)."""
     value = None
@@ -150,7 +154,7 @@ def _float_pct(tbls, text: str) -> Optional[float]:
             if pcts:
                 value = pcts[-1]
     if value is None:
-        hits = _FLOAT_TEXT.findall(text)
+        hits = _FLOAT_TEXT.findall(text) or _FLOAT_TEXT2.findall(text)
         if hits:
             try:
                 value = float(hits[-1])

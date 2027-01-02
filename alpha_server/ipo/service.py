@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from . import parse, rules, store
-from .dart import DartClient, DartError
+from .dart import DartClient, DartError, DartMissing
 
 KST = timezone(timedelta(hours=9))
 LOOKBACK_DAYS = 85            # OpenDART 는 회사를 지정하지 않으면 3개월까지만 목록을 준다
@@ -64,6 +64,27 @@ def _details(client: DartClient, rcept_no: str) -> dict:
     details = parse.extract(client.document(rcept_no))
     store.save_doc(rcept_no, details)
     return details
+
+
+def _merged(client: DartClient, registrations: list[dict]) -> tuple[dict, Optional[dict]]:
+    """신고서 묶음(접수순)에서 항목별로 가장 최근에 적힌 값을 모은다.
+
+    [발행조건확정] 신고서에는 유통가능 비율·청약 단위가 빠져 있고, [첨부정정] 공시는 원문이 아예 없다.
+    그래서 마지막 한 건만 보지 않고, 뒤 신고서에 없는 값은 앞 신고서 것을 쓴다.
+    돌려주는 두 번째 값은 원문을 읽은 마지막 신고서(없으면 None).
+    """
+    merged: dict = {}
+    last: Optional[dict] = None
+    for filing in registrations:
+        try:
+            details = _details(client, str(filing["rcept_no"]))
+        except DartMissing:
+            continue
+        last = filing
+        for key, value in details.items():
+            if value is not None:
+                merged[key] = value
+    return merged, last
 
 
 def _latest(rows: list[dict]) -> dict:
@@ -129,7 +150,8 @@ def _build(corp: dict, filing: Optional[dict], details: dict, summary: dict, wit
         "corp_code": str(corp.get("corp_code") or ""),
         "name": name,
         "market": MARKETS.get(str(corp.get("corp_cls") or ""), ""),
-        "is_spac": bool(details.get("is_spac")) or "스팩" in name or "기업인수목적" in name,
+        # 본문에 '기업인수목적'이 언급됐다고 스팩은 아니다(실데이터에서 일반 기업이 잘못 걸림) — 회사 이름으로만 가린다
+        "is_spac": "스팩" in name or "기업인수목적" in name,
         "withdrawn": withdrawn,
         "status": _status(withdrawn, start, end, today),
         "sub_start": start.isoformat() if start else None,
@@ -162,9 +184,8 @@ def _one(client: DartClient, corp_filings: list[dict], previous: dict, cfg: dict
     registrations = [f for f in filings if REGISTRATION in str(f.get("report_nm") or "")]
     if not registrations:
         return None
-    latest = registrations[-1]
-    latest_details = _details(client, str(latest["rcept_no"]))
-    if not latest_details.get("is_ipo"):
+    latest_details, latest = _merged(client, registrations)
+    if latest is None or not latest_details.get("is_ipo"):
         return None
     withdrawn = any(WITHDRAWAL in str(f.get("report_nm") or "")
                     and str(f.get("rcept_no")) > str(latest.get("rcept_no")) for f in filings)
@@ -185,8 +206,7 @@ def _one(client: DartClient, corp_filings: list[dict], previous: dict, cfg: dict
     if closed:
         # 청약 마감일까지 접수된 신고서만 본다
         known = [f for f in registrations if (_filed_on(f) or today) <= end]
-        judged_from = known[-1] if known else None
-        details = _details(client, str(judged_from["rcept_no"])) if judged_from else {}
+        details, judged_from = _merged(client, known)
         earlier = previous.get("verdict")
         if earlier and judged_from and previous.get("rcept_no") == str(judged_from["rcept_no"]):
             # 마감 전에 같은 신고서로 이미 판정했다 — 그때 본 판정을 그대로 굳힌다(지금 기준으로 다시 계산하지 않는다)

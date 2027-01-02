@@ -1,4 +1,4 @@
-"""OpenDART(금융감독원 전자공시 공식 API) 클라이언트. 무료 인증키가 필요하다(하루 2만 건).
+"""OpenDART(금융감독원 전자공시 공식 API) 클라이언트. 무료 인증키가 필요하다.
 
 쓰는 API 는 셋뿐이다:
   - list.json      증권신고서(지분증권) 공시 목록
@@ -26,11 +26,17 @@ class DartError(RuntimeError):
     """OpenDART 가 거절했거나 응답을 읽지 못했다. 메시지는 사용자에게 그대로 보여도 된다."""
 
 
+class DartMissing(DartError):
+    """해당 공시의 원문 파일이 없다(첨부정정·첨부추가처럼 본문이 따로 없는 공시)."""
+
+
+NO_FILE = "014"
+
 _KEY_PROBLEMS = {
     "010": "등록되지 않은 OpenDART 인증키입니다. 키를 다시 확인해 주세요.",
     "011": "사용이 중지된 OpenDART 인증키입니다.",
     "012": "이 IP 에서는 OpenDART 인증키를 쓸 수 없습니다.",
-    "020": "OpenDART 하루 요청 한도(2만 건)를 넘었습니다. 내일 다시 시도해 주세요.",
+    "020": "OpenDART 하루 요청 한도를 넘었습니다. 내일 다시 시도해 주세요.",
     "901": "OpenDART 인증키의 개인정보 보유기간이 만료됐습니다. 홈페이지에서 갱신해 주세요.",
 }
 
@@ -61,6 +67,8 @@ class DartClient:
     def _check(status: str, message: str) -> None:
         if status in ("000", NO_DATA):
             return
+        if status == NO_FILE:
+            raise DartMissing("공시 원문 파일이 없습니다.")
         raise DartError(_KEY_PROBLEMS.get(status) or f"OpenDART 오류 {status}: {message}")
 
     def _json(self, path: str, **params) -> dict:

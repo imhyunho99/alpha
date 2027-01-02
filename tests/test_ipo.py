@@ -271,7 +271,7 @@ def test_dart_document_unzips_the_main_file_and_reports_errors():
     client = dart.DartClient("k" * 40, get=lambda *a, **k: _Resp(content=buf.getvalue()))
     assert parse.extract(client.document("20261211000512"))["inst_competition"] == 879.92
     err = "<result><status>014</status><message>파일이 존재하지 않습니다.</message></result>".encode()
-    with pytest.raises(dart.DartError, match="014"):
+    with pytest.raises(dart.DartMissing):
         dart.DartClient("k" * 40, get=lambda *a, **k: _Resp(content=err)).document("1")
 
 
@@ -671,3 +671,50 @@ def test_records_table_and_editing_a_row(tab):
     assert tab._editing_id == "b2" and tab.f_name.text() == "제논" and tab.f_sell.text() == ""
     tab._clear_form()
     assert tab._editing_id is None and tab.f_name.text() == ""
+
+
+# ── 실데이터에서 드러난 경우: 원문 없는 공시, 확정 신고서에 빠진 값 ──────────────
+
+def test_float_pct_from_sentence_with_share_count():
+    from alpha_server.ipo import parse
+    text = "상장예정주식수 12,048,564주 중 상장일 유통가능 물량은 4,218,360주(상장일 기준 35.01%), 상장 후 1개월 뒤 추가 유통가능 물량은 880,484주(상장일 기준 7.31%)"
+    assert parse._float_pct([], text) == 35.01
+
+
+def test_merged_fills_gaps_from_earlier_filing_and_skips_missing_document(monkeypatch):
+    from alpha_server.ipo import service
+    from alpha_server.ipo.dart import DartMissing
+
+    docs = {
+        "1": {"is_ipo": True, "is_spac": False, "float_pct": 30.83, "band_high": 5700, "confirmed_price": None},
+        "2": {"is_ipo": True, "is_spac": False, "float_pct": None, "band_high": 5700, "confirmed_price": 5700},
+    }
+
+    def details(client, rcept_no):
+        if rcept_no not in docs:
+            raise DartMissing("공시 원문 파일이 없습니다.")
+        return docs[rcept_no]
+
+    monkeypatch.setattr(service, "_details", details)
+    merged, last = service._merged(None, [{"rcept_no": "1"}, {"rcept_no": "2"}, {"rcept_no": "3"}])
+    assert merged["float_pct"] == 30.83          # 확정 신고서에 없는 값은 앞 신고서에서
+    assert merged["confirmed_price"] == 5700     # 뒤 신고서 값이 우선
+    assert last == {"rcept_no": "2"}             # 원문 없는 3번은 건너뜀
+
+    merged, last = service._merged(None, [{"rcept_no": "9"}])
+    assert merged == {} and last is None
+
+
+def test_dart_client_raises_missing_for_status_014():
+    import pytest
+    from alpha_server.ipo.dart import DartClient, DartMissing
+
+    class R:
+        content = b'<?xml version="1.0"?><result><status>014</status><message>x</message></result>'
+        headers = {"Content-Type": "application/xml"}
+        text = content.decode()
+        def raise_for_status(self): pass
+        def json(self): raise ValueError
+
+    with pytest.raises(DartMissing):
+        DartClient("k", get=lambda *a, **k: R()).document("20261215000440")
