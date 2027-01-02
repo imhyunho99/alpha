@@ -1,6 +1,7 @@
 """메인 윈도우 탭 구성 테스트.
 
-분석 / 내 계좌 2탭. 자동 운용·뉴스 자동매매·전략 채팅은 10/11 에 뺐다(실제 돈과 무관).
+분석 / 내 계좌 / 공모주 3탭. 자동 운용·뉴스 자동매매·전략 채팅은 10/11 에 뺐다(실제 돈과 무관).
+공모주 탭은 12/29 추가(일정·판정·기록 — 주문 없음).
 기존 메서드·메뉴·상태바가 살아 있는지 함께 지킨다.
 """
 from __future__ import annotations
@@ -98,10 +99,10 @@ def test_central_widget_is_a_tab_widget(window):
     assert window.centralWidget() is window.tabs
 
 
-def test_has_only_analysis_and_my_account_tabs(window):
+def test_has_analysis_my_account_and_ipo_tabs(window):
     titles = _tab_titles(window)
-    assert window.tabs.count() == 2
-    assert "분석" in titles[0] and "내 계좌" in titles[1], titles
+    assert window.tabs.count() == 3
+    assert "분석" in titles[0] and "내 계좌" in titles[1] and "공모주" in titles[2], titles
     for gone in ("자동 운용", "뉴스", "전략"):
         assert not any(gone in t for t in titles), titles
 
@@ -153,7 +154,7 @@ def test_analysis_controls_still_reachable(window):
 
 def test_window_builds_without_server(window):
     assert window.windowTitle().startswith("Alpha")
-    assert window.tabs.count() == 2
+    assert window.tabs.count() == 3
 
 
 

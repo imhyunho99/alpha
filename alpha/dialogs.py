@@ -37,10 +37,16 @@ BROKER_FIELDS = {
         ("bot_token", "Bot Token (BotFather 가 준 값)", True),
         ("chat_id", "Chat ID (숫자)", False),
     ],
+    "dart": [
+        ("api_key", "인증키 (40자리)", True),
+    ],
 }
 
 # 입력란 위에 보일 안내. 키 발급이 낯선 항목만.
 BROKER_HELP = {
+    "dart": ("공모주 일정과 수요예측 결과를 금융감독원 전자공시에서 받아옵니다(무료, 한 번만 등록).\n"
+             "1) opendart.fss.or.kr → 인증키 신청/관리 → 인증키 신청 (이메일 인증 후 바로 발급)\n"
+             "2) 받은 40자리 인증키를 아래에 붙여 넣습니다."),
     "telegram": ("실주문·체결·오류가 생기면 휴대폰으로 알려줍니다(무료, 선택). 맥 알림센터 알림은 등록 없이도 옵니다.\n"
                  "1) 텔레그램에서 @BotFather 에게 /newbot → 이름을 정하면 Bot Token 을 줍니다.\n"
                  "2) 만든 봇과 대화방을 열어 아무 말이나 한 번 보냅니다.\n"
@@ -52,6 +58,7 @@ BROKER_HELP = {
 API_SERVICES = [
     ("kb", "KB증권", "내 계좌 조회 · 자동 매매"),
     ("telegram", "텔레그램 알림", "실주문·체결·오류를 휴대폰으로 알림 (무료, 선택)"),
+    ("dart", "OpenDART (전자공시)", "공모주 일정·청약 판정 (무료)"),
 ]
 API_LABELS = {key: label for key, label, _ in API_SERVICES}
 PREFS_FILE = os.path.expanduser("~/AlphaModels/.client_prefs.json")
@@ -88,7 +95,7 @@ def maybe_prompt_api_connect(parent=None) -> None:
     if _load_prefs().get("skip_api_prompt"):
         return
     done = registered_apis()
-    if done is None or {"kb", "telegram"} <= done:
+    if done is None or {key for key, _label, _what in API_SERVICES} <= done:
         return
     ApiConnectDialog(parent, registered=done).exec()
 

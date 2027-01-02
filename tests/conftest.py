@@ -50,6 +50,15 @@ def _isolate_momentum_files(monkeypatch, tmp_path):
     monkeypatch.setattr(momentum, "_fetch_scores", _no_network)
 
 
+@_pytest.fixture(autouse=True)
+def _isolate_ipo_files(monkeypatch, tmp_path):
+    """공모주 일정·판정·내 청약 기록은 ~/AlphaModels/ipo 에 쌓인다. 테스트가 실제 기록을 건드리지 않게."""
+    from alpha_server.ipo import store
+
+    monkeypatch.setattr(store, "IPO_DIR", str(tmp_path / "ipo"))
+    monkeypatch.delenv("DART_API_KEY", raising=False)
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Qt 위젯·작업 스레드를 파이썬 종료 전에 정리한다.
 

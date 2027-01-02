@@ -10,6 +10,7 @@ from PySide6.QtGui import QFont, QAction
 
 from alpha import core
 from alpha.dialogs import ApiConnectDialog, ApiKeyDialog, LoginDialog, registered_apis
+from alpha.ipo_widgets import IpoTab
 from alpha.myaccount_widgets import MyAccountTab
 from alpha.widgets_common import _Worker
 
@@ -65,7 +66,7 @@ class AlphaGUI(QMainWindow):
         self.progress_timer.timeout.connect(self.check_progress)
         self.progress_timer.setInterval(2000)  # 2초마다 체크
 
-        # 탭 구조: 분석 / 내 계좌
+        # 탭 구조: 분석 / 내 계좌 / 공모주
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
 
@@ -81,6 +82,10 @@ class AlphaGUI(QMainWindow):
         # 탭 2: 내 실계좌 (조회 + 자동 매매)
         self.myaccount_tab = MyAccountTab()
         self.tabs.addTab(self.myaccount_tab, "💼 내 계좌")
+
+        # 탭 3: 공모주 (일정·판정·기록 — 주문 없음)
+        self.ipo_tab = IpoTab()
+        self.tabs.addTab(self.ipo_tab, "🧾 공모주")
 
         self.create_status_bar()
         self._build_menu()

@@ -533,7 +533,7 @@ def test_api_connect_prompt_only_when_needed(monkeypatch, tmp_path):
     monkeypatch.setattr(sw, "registered_apis", lambda: {"kb"})
     sw.maybe_prompt_api_connect()
     assert shown == [{"kb"}]                       # 텔레그램이 아직 없다
-    monkeypatch.setattr(sw, "registered_apis", lambda: {"kb", "telegram"})
+    monkeypatch.setattr(sw, "registered_apis", lambda: {"kb", "telegram", "dart"})
     sw.maybe_prompt_api_connect()
     assert len(shown) == 1                         # 다 연결됐으면 묻지 않음
     monkeypatch.setattr(sw, "registered_apis", lambda: None)
@@ -556,7 +556,7 @@ def test_api_dialogs_build(monkeypatch):
     d = sw.ApiConnectDialog(registered={"kb"})
     assert d.status_labels["kb"].text().startswith("✅")
     assert d.status_labels["telegram"].text().startswith("⚪")
-    assert set(d.status_labels) == {"kb", "telegram"}
+    assert set(d.status_labels) == {"kb", "telegram", "dart"}
     k = sw.ApiKeyDialog(broker="kb")
     assert k.broker_box.currentData() == "kb" and k.broker_box.currentText() == "KB증권"
     assert set(k._field_widgets) == {"app_key", "app_secret"}
